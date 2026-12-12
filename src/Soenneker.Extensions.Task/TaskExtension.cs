@@ -105,31 +105,23 @@ public static class TaskExtension
                    .GetResult();
     }
 
-    // These helpers still create an async state machine per call (inevitable if we truly "await"),
-    // but we avoid the *extra* closure allocations from async lambdas capturing locals.
-    private static async System.Threading.Tasks.Task AwaitTaskCore(System.Threading.Tasks.Task task) => await task.ConfigureAwait(false);
-
-    private static async Task<T> AwaitTaskCoreT<T>(Task<T> task) => await task.ConfigureAwait(false);
-
     /// <summary>
-    /// Attempts to synchronously wait in a way that avoids common deadlocks by running the await on the ThreadPool.
-    /// This is still not a silver bullet; prefer async all the way when possible.
+    /// Waits synchronously for the task. Prefer awaiting when the task depends on the calling context.
+    /// Cancellation can prevent scheduling the wait for an incomplete task.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void AwaitSyncSafe(this System.Threading.Tasks.Task task, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(task);
 
-        if (task.IsCompleted)
+        if (task.IsCompleted || !cancellationToken.CanBeCanceled)
         {
-            task.GetAwaiter()
-                .GetResult();
+            task.GetAwaiter().GetResult();
             return;
         }
 
-        // Avoid: Task.Run(async () => await task...) (closure + async state machine)
-        // Use StartNew with a static delegate + Unwrap to reduce allocations.
-        System.Threading.Tasks.Task.Factory.StartNew(static state => AwaitTaskCore((System.Threading.Tasks.Task)state!), task, cancellationToken,
+        // Cancellation applies to scheduling only, never to a wait already in progress.
+        System.Threading.Tasks.Task.Factory.StartNew(static state => (System.Threading.Tasks.Task)state!, task, cancellationToken,
                   TaskCreationOptions.DenyChildAttach, TaskScheduler.Default)
               .Unwrap()
               .GetAwaiter()
@@ -137,20 +129,19 @@ public static class TaskExtension
     }
 
     /// <summary>
-    /// Attempts to synchronously wait in a way that avoids common deadlocks by running the await on the ThreadPool.
-    /// This is still not a silver bullet; prefer async all the way when possible.
+    /// Waits synchronously for the task. Prefer awaiting when the task depends on the calling context.
+    /// Cancellation can prevent scheduling the wait for an incomplete task.
     /// </summary>
-    /// <returns>Attempts to synchronously wait in a way that avoids common deadlocks by running the await on the ThreadPool. This is still not a silver bullet; prefer async all the way when possible.</returns>
+    /// <returns>The task result.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static T AwaitSyncSafe<T>(this Task<T> task, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(task);
 
-        if (task.IsCompleted)
-            return task.GetAwaiter()
-                       .GetResult();
+        if (task.IsCompleted || !cancellationToken.CanBeCanceled)
+            return task.GetAwaiter().GetResult();
 
-        return System.Threading.Tasks.Task.Factory.StartNew(static state => AwaitTaskCoreT((Task<T>)state!), task, cancellationToken,
+        return System.Threading.Tasks.Task.Factory.StartNew(static state => (Task<T>)state!, task, cancellationToken,
                          TaskCreationOptions.DenyChildAttach, TaskScheduler.Default)
                      .Unwrap()
                      .GetAwaiter()
