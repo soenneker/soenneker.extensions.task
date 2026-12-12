@@ -159,33 +159,39 @@ public static class TaskExtension
     {
         ArgumentNullException.ThrowIfNull(task);
 
-        if (task.IsCompletedSuccessfully)
+        if (task.IsCompletedSuccessfully || task.IsCanceled)
             return;
 
         if (onException is null)
         {
-            // Observe exception if it faults (continuation still allocates, but avoids base-exception work)
+            if (task.IsFaulted)
+            {
+                _ = task.Exception;
+                return;
+            }
+
             _ = task.ContinueWith(static t => _ = t.Exception, CancellationToken.None,
                 TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
 
             return;
         }
 
-        _ = task.ContinueWith(static (t, state) =>
-        {
-            Exception ex = t.Exception!.GetBaseException();
-            try
-            {
-                ((Action<Exception>)state!).Invoke(ex);
-            }
-            catch
-            {
-                // The continuation is intentionally detached. Do not create another unobserved fault
-                // when the diagnostic callback itself fails.
-            }
-        }, onException, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        _ = task.ContinueWith(static (t, state) => ObserveFault(t, (Action<Exception>?)state), onException,
+            CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }
 
+    private static void ObserveFault(System.Threading.Tasks.Task task, Action<Exception>? onException)
+    {
+        AggregateException exception = task.Exception!;
+        try
+        {
+            onException?.Invoke(exception.GetBaseException());
+        }
+        catch
+        {
+            // A detached diagnostic callback must not create a second failure.
+        }
+    }
 
     /// <summary>
     /// Fires the task without awaiting it, while ensuring any exceptions are observed.
@@ -194,11 +200,6 @@ public static class TaskExtension
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void FireAndForgetSafe<T>(this Task<T> task, Action<Exception>? onException = null)
     {
-        ArgumentNullException.ThrowIfNull(task);
-
-        if (task.IsCompletedSuccessfully)
-            return;
-
         ((System.Threading.Tasks.Task)task).FireAndForgetSafe(onException);
     }
 }

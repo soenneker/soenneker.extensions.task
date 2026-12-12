@@ -8,9 +8,21 @@ namespace Soenneker.Extensions.Task.Tests;
 public class TaskExtensionTests
 {
     [Test]
-    public void Default()
+    public void FireAndForgetSafe_ReportsFaultOnceAndIgnoresCancellation()
     {
+        var error = new InvalidOperationException();
+        var calls = 0;
+        Exception? received = null;
+        System.Threading.Tasks.Task.FromException<int>(error).FireAndForgetSafe(ex =>
+        {
+            received = ex;
+            calls++;
+            throw new InvalidOperationException();
+        });
+        System.Threading.Tasks.Task.FromCanceled(new CancellationToken(true)).FireAndForgetSafe(_ => calls++);
 
+        calls.Should().Be(1);
+        received.Should().BeSameAs(error);
     }
 
     [Test]
