@@ -87,4 +87,15 @@ public class TaskExtensionTests
         Action act = () => task.AwaitSyncSafe(cts.Token);
         act.Should().Throw<OperationCanceledException>();
     }
+
+    [Test]
+    public void Observing_without_a_handler_preserves_the_original_fault()
+    {
+        var error = new InvalidOperationException();
+        var source = new TaskCompletionSource<int>();
+        source.Task.FireAndForgetSafe();
+        source.SetException(error);
+        source.Task.FireAndForgetSafe();
+        source.Task.Exception!.InnerException.Should().BeSameAs(error);
+    }
 }

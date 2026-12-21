@@ -166,11 +166,11 @@ public static class TaskExtension
         {
             if (task.IsFaulted)
             {
-                _ = task.Exception;
+                ObserveWithoutHandler(task);
                 return;
             }
 
-            _ = task.ContinueWith(static t => _ = t.Exception, CancellationToken.None,
+            _ = task.ContinueWith(static t => ObserveWithoutHandler(t), CancellationToken.None,
                 TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
 
             return;
@@ -179,6 +179,10 @@ public static class TaskExtension
         _ = task.ContinueWith(static (t, state) => ObserveFault(t, (Action<Exception>?)state), onException,
             CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }
+
+    // Observe the completed fault without materializing Task.Exception and its AggregateException.
+    private static void ObserveWithoutHandler(System.Threading.Tasks.Task task) =>
+        task.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing).GetAwaiter().GetResult();
 
     private static void ObserveFault(System.Threading.Tasks.Task task, Action<Exception>? onException)
     {
